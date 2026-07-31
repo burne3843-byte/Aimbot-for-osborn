@@ -1,0 +1,909 @@
+--// Roblox LocalScript - Developer Testing UI
+--// Place in StarterPlayerScripts or StarterGui
+--// Includes: hacker-themed GUI, nearest-player aimlock, blue box ESP,
+--// draggable/minimized UI, close button, and FOV circle.
+--// Intended for testing in your own Roblox experience.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Camera = workspace.CurrentCamera
+
+--------------------------------------------------
+-- SETTINGS
+--------------------------------------------------
+
+local AimlockEnabled = false
+local ESPEnabled = false
+local FOVCircleEnabled = true
+local FOV = 150
+local CameraFOVEnabled = false
+local CameraFOV = 70
+local WallCheckEnabled = false
+local Smoothness = 0.15
+local Closed = false
+
+--------------------------------------------------
+-- FOV CIRCLE
+-- Roblox Studio-compatible GUI circle
+--------------------------------------------------
+
+local Overlay = Instance.new("ScreenGui")
+Overlay.Name = "DevOverlay"
+Overlay.ResetOnSpawn = false
+Overlay.IgnoreGuiInset = true
+Overlay.Parent = PlayerGui
+
+local FOVCircle = Instance.new("Frame")
+FOVCircle.Name = "FOVCircle"
+FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+FOVCircle.Position = UDim2.fromScale(0.5, 0.5)
+FOVCircle.Size = UDim2.fromOffset(FOV * 2, FOV * 2)
+FOVCircle.BackgroundTransparency = 1
+FOVCircle.BorderSizePixel = 0
+FOVCircle.Parent = Overlay
+
+local FOVStroke = Instance.new("UIStroke")
+FOVStroke.Color = Color3.fromRGB(0, 150, 255)
+FOVStroke.Thickness = 2
+FOVStroke.Transparency = 0.15
+FOVStroke.Parent = FOVCircle
+
+local FOVCorner = Instance.new("UICorner")
+FOVCorner.CornerRadius = UDim.new(1, 0)
+FOVCorner.Parent = FOVCircle
+
+--------------------------------------------------
+-- NEAREST PLAYER
+--------------------------------------------------
+
+local function GetNearestPlayer()
+	local character = LocalPlayer.Character
+	if not character then
+		return nil
+	end
+
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not root then
+		return nil
+	end
+
+	local nearestPlayer = nil
+	local shortestDistance = math.huge
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer then
+			local targetCharacter = player.Character
+			if targetCharacter then
+				local targetRoot = targetCharacter:FindFirstChild("HumanoidRootPart")
+				local humanoid = targetCharacter:FindFirstChildOfClass("Humanoid")
+
+				if targetRoot and humanoid and humanoid.Health > 0 then
+					local distance = (targetRoot.Position - root.Position).Magnitude
+
+					if distance < shortestDistance then
+						shortestDistance = distance
+						nearestPlayer = player
+					end
+				end
+			end
+		end
+	end
+
+	return nearestPlayer
+end
+
+
+local function HasLineOfSight(targetRoot)
+ local params=RaycastParams.new()
+ params.FilterType=Enum.RaycastFilterType.Blacklist
+ params.FilterDescendantsInstances={LocalPlayer.Character,targetRoot.Parent}
+ local origin=Camera.CFrame.Position
+ local result=workspace:Raycast(origin,targetRoot.Position-origin,params)
+ return result==nil
+end
+
+--------------------------------------------------
+-- AIMLOCK
+--------------------------------------------------
+
+local AimConnection = RunService.RenderStepped:Connect(function()
+	if not AimlockEnabled then
+		return
+	end
+
+	local target = GetNearestPlayer()
+	if not target or not target.Character then
+		return
+	end
+
+	local targetRoot = target.Character:FindFirstChild("HumanoidRootPart")
+	if not targetRoot then
+		return
+	end
+
+	Camera = workspace.CurrentCamera
+
+	if Camera then
+		if WallCheckEnabled and not HasLineOfSight(targetRoot) then return end
+		local desired = CFrame.lookAt(Camera.CFrame.Position, targetRoot.Position)
+		Camera.CFrame = Camera.CFrame:Lerp(desired, Smoothness)
+	end
+end)
+
+--------------------------------------------------
+-- BLUE BOX ESP
+--------------------------------------------------
+
+local ESPObjects = {}
+
+local function RemoveESP(player)
+	local highlight = ESPObjects[player]
+	if highlight then
+		highlight:Destroy()
+		ESPObjects[player] = nil
+	end
+end
+
+local function AddESP(player)
+	if player == LocalPlayer then
+		return
+	end
+
+	RemoveESP(player)
+
+	local character = player.Character
+	if not character or not ESPEnabled then
+		return
+	end
+
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "BlueBoxESP"
+	highlight.Adornee = character
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.FillColor = Color3.fromRGB(0, 110, 255)
+	highlight.OutlineColor = Color3.fromRGB(0, 200, 255)
+	highlight.FillTransparency = 0.65
+	highlight.OutlineTransparency = 0
+	highlight.Parent = Overlay
+
+	ESPObjects[player] = highlight
+end
+
+local function RefreshESP()
+	for player in pairs(ESPObjects) do
+		RemoveESP(player)
+	end
+
+	if not ESPEnabled then
+		return
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		AddESP(player)
+	end
+end
+
+local function TrackPlayer(player)
+	if player == LocalPlayer then
+		return
+	end
+
+	player.CharacterAdded:Connect(function()
+		task.wait(0.1)
+		if ESPEnabled then
+			AddESP(player)
+		end
+	end)
+
+	player.CharacterRemoving:Connect(function()
+		RemoveESP(player)
+	end)
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+	TrackPlayer(player)
+end
+
+Players.PlayerAdded:Connect(TrackPlayer)
+
+Players.PlayerRemoving:Connect(function(player)
+	RemoveESP(player)
+end)
+
+--------------------------------------------------
+-- MAIN GUI
+--------------------------------------------------
+
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "DevAimPanel"
+Gui.ResetOnSpawn = false
+Gui.Parent = PlayerGui
+
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.fromOffset(260, 340)
+Main.Position = UDim2.new(0.5, -175, 0.5, -150)
+Main.BackgroundColor3 = Color3.fromRGB(5, 8, 10)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Parent = Gui
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 14)
+MainCorner.Parent = Main
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Color3.fromRGB(0, 255, 120)
+MainStroke.Thickness = 1.5
+MainStroke.Transparency = 0.15
+MainStroke.Parent = Main
+
+--------------------------------------------------
+-- DRAGGING
+--------------------------------------------------
+
+local dragging = false
+local dragStart
+local startPosition
+
+local function UpdateDrag(input)
+	local delta = input.Position - dragStart
+
+	Main.Position = UDim2.new(
+		startPosition.X.Scale,
+		startPosition.X.Offset + delta.X,
+		startPosition.Y.Scale,
+		startPosition.Y.Offset + delta.Y
+	)
+end
+
+local function BeginDrag(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+
+		dragging = true
+		dragStart = input.Position
+		startPosition = Main.Position
+
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end
+
+local function TrackDrag(input)
+	if dragging then
+		UpdateDrag(input)
+	end
+end
+
+--------------------------------------------------
+-- HEADER
+--------------------------------------------------
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, -16, 0, 40)
+Header.Position = UDim2.fromOffset(8, 8)
+Header.BackgroundColor3 = Color3.fromRGB(8, 15, 14)
+Header.BorderSizePixel = 0
+Header.Active = true
+Header.Parent = Main
+
+local HeaderCorner = Instance.new("UICorner")
+HeaderCorner.CornerRadius = UDim.new(0, 10)
+HeaderCorner.Parent = Header
+
+Main.InputBegan:Connect(BeginDrag)
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch) then
+		UpdateDrag(input)
+	end
+end)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -90, 1, 0)
+Title.Position = UDim2.fromOffset(12, 0)
+Title.BackgroundTransparency = 1
+Title.Text = ">> DEV_AIM // ONLINE"
+Title.TextColor3 = Color3.fromRGB(0, 255, 120)
+Title.Font = Enum.Font.Code
+Title.TextSize = 18
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
+
+--------------------------------------------------
+-- BUTTON FACTORY
+--------------------------------------------------
+
+local function CreateHeaderButton(text, position, color)
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.fromOffset(32, 32)
+	button.Position = position
+	button.BackgroundColor3 = color
+	button.BorderSizePixel = 0
+	button.Text = text
+	button.TextColor3 = Color3.new(1, 1, 1)
+	button.Font = Enum.Font.Code
+	button.TextSize = 18
+	button.AutoButtonColor = true
+	button.Parent = Header
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = button
+
+	return button
+end
+
+local MinButton = CreateHeaderButton(
+	"_",
+	UDim2.new(1, -72, 0, 8),
+	Color3.fromRGB(25, 45, 40)
+)
+
+local CloseButton = CreateHeaderButton(
+	"X",
+	UDim2.new(1, -38, 0, 8),
+	Color3.fromRGB(80, 25, 30)
+)
+
+--------------------------------------------------
+-- STATUS
+--------------------------------------------------
+
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1, -24, 0, 26)
+Status.Position = UDim2.fromOffset(12, 66)
+Status.BackgroundTransparency = 1
+Status.Text = "[SYSTEM] READY // LOCAL DEV MODE"
+Status.TextColor3 = Color3.fromRGB(0, 190, 100)
+Status.Font = Enum.Font.Code
+Status.TextSize = 14
+Status.TextXAlignment = Enum.TextXAlignment.Left
+Status.Parent = Main
+
+--------------------------------------------------
+-- TOGGLE FACTORY
+--------------------------------------------------
+
+local function CreateToggle(text, y)
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.new(1, -24, 0, 34)
+	button.Position = UDim2.fromOffset(12, y)
+	button.BackgroundColor3 = Color3.fromRGB(10, 18, 18)
+	button.BorderSizePixel = 0
+	button.Text = text .. " : OFF"
+	button.TextColor3 = Color3.fromRGB(0, 255, 120)
+	button.Font = Enum.Font.Code
+	button.TextSize = 16
+	button.Parent = Main
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 9)
+	corner.Parent = button
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(0, 100, 70)
+	stroke.Thickness = 1
+	stroke.Parent = button
+
+	return button
+end
+
+local AimButton = CreateToggle("AIMLOCK", 98)
+local ESPButton = CreateToggle("BLUE BOX ESP", 148)
+local WallButton = CreateToggle("WALL CHECK",198)
+
+-- Small toggle for showing/hiding the FOV circle.
+local FOVCircleButton = CreateToggle("FOV CIRCLE", 272)
+FOVCircleButton.Size = UDim2.new(1, -40, 0, 22)
+FOVCircleButton.TextSize = 13
+
+local function UpdateFOVCircleToggle()
+	FOVCircle.Visible = FOVCircleEnabled
+	if FOVCircleEnabled then
+		FOVCircleButton.Text = "FOV CIRCLE : ON"
+		FOVCircleButton.BackgroundColor3 = Color3.fromRGB(0, 60, 40)
+	else
+		FOVCircleButton.Text = "FOV CIRCLE : OFF"
+		FOVCircleButton.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+	end
+end
+
+FOVCircleButton.MouseButton1Click:Connect(function()
+	FOVCircleEnabled = not FOVCircleEnabled
+	UpdateFOVCircleToggle()
+end)
+
+UpdateFOVCircleToggle()
+
+--------------------------------------------------
+-- CAMERA FIELD OF VIEW TOGGLE
+--------------------------------------------------
+
+local CameraFOVButton = CreateToggle("FIELD OF VIEW", 308)
+CameraFOVButton.Size = UDim2.new(1, -40, 0, 22)
+CameraFOVButton.TextSize = 13
+
+local function UpdateCameraFOVToggle()
+    if CameraFOVEnabled then
+        CameraFOVButton.Text = "FIELD OF VIEW : ON"
+        CameraFOVButton.BackgroundColor3 = Color3.fromRGB(0, 60, 40)
+    else
+        CameraFOVButton.Text = "FIELD OF VIEW : OFF"
+        CameraFOVButton.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+    end
+end
+
+CameraFOVButton.MouseButton1Click:Connect(function()
+    CameraFOVEnabled = not CameraFOVEnabled
+    UpdateCameraFOVToggle()
+end)
+
+UpdateCameraFOVToggle()
+
+--------------------------------------------------
+-- FOV LABEL
+--------------------------------------------------
+
+local FOVLabel = Instance.new("TextLabel")
+FOVLabel.Size = UDim2.new(1, -24, 0, 20)
+FOVLabel.Position = UDim2.fromOffset(12, 346)
+FOVLabel.BackgroundTransparency = 1
+FOVLabel.Text = "FOV : " .. FOV
+FOVLabel.TextColor3 = Color3.fromRGB(0, 190, 255)
+FOVLabel.Font = Enum.Font.Code
+FOVLabel.TextSize = 15
+FOVLabel.TextXAlignment = Enum.TextXAlignment.Left
+FOVLabel.Parent = Main
+
+--------------------------------------------------
+-- FOV SLIDER
+--------------------------------------------------
+
+local Slider = Instance.new("TextButton")
+Slider.Name = "FOVSlider"
+Slider.Size = UDim2.new(1, -40, 0, 10)
+Slider.Position = UDim2.fromOffset(20, 376)
+Slider.BackgroundColor3 = Color3.fromRGB(20, 30, 32)
+Slider.BorderSizePixel = 0
+Slider.Text = ""
+Slider.AutoButtonColor = false
+Slider.ClipsDescendants = false
+Slider.Parent = Main
+
+local SliderCorner = Instance.new("UICorner")
+SliderCorner.CornerRadius = UDim.new(1, 0)
+SliderCorner.Parent = Slider
+
+local Fill = Instance.new("Frame")
+Fill.Name = "Fill"
+Fill.Size = UDim2.new((FOV - 50) / 250, 0, 1, 0)
+Fill.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
+Fill.BorderSizePixel = 0
+Fill.Parent = Slider
+
+local FillCorner = Instance.new("UICorner")
+FillCorner.CornerRadius = UDim.new(1, 0)
+FillCorner.Parent = Fill
+
+-- Draggable knob for precise FOV control.
+local Knob = Instance.new("Frame")
+Knob.Name = "Knob"
+Knob.AnchorPoint = Vector2.new(0.5, 0.5)
+Knob.Position = UDim2.new((FOV - 50) / 250, 0, 0.5, 0)
+Knob.Size = UDim2.fromOffset(20, 20)
+Knob.BackgroundColor3 = Color3.fromRGB(0, 200, 255)
+Knob.BorderSizePixel = 0
+Knob.ZIndex = 3
+Knob.Parent = Slider
+
+local KnobCorner = Instance.new("UICorner")
+KnobCorner.CornerRadius = UDim.new(1, 0)
+KnobCorner.Parent = Knob
+
+local KnobStroke = Instance.new("UIStroke")
+KnobStroke.Color = Color3.fromRGB(180, 245, 255)
+KnobStroke.Thickness = 2
+KnobStroke.Parent = Knob
+
+local MinLabel = Instance.new("TextLabel")
+MinLabel.Size = UDim2.fromOffset(40, 18)
+MinLabel.Position = UDim2.fromOffset(20, 394)
+MinLabel.BackgroundTransparency = 1
+MinLabel.Text = "50"
+MinLabel.TextColor3 = Color3.fromRGB(90, 130, 140)
+MinLabel.Font = Enum.Font.Code
+MinLabel.TextSize = 12
+MinLabel.TextXAlignment = Enum.TextXAlignment.Left
+MinLabel.Parent = Main
+
+local MaxLabel = Instance.new("TextLabel")
+MaxLabel.Size = UDim2.fromOffset(40, 18)
+MaxLabel.Position = UDim2.new(1, -60, 0, 394)
+MaxLabel.BackgroundTransparency = 1
+MaxLabel.Text = "300"
+MaxLabel.TextColor3 = Color3.fromRGB(90, 130, 140)
+MaxLabel.Font = Enum.Font.Code
+MaxLabel.TextSize = 12
+MaxLabel.TextXAlignment = Enum.TextXAlignment.Right
+MaxLabel.Parent = Main
+
+local sliderDragging = false
+local MIN_FOV = 50
+local MAX_FOV = 300
+
+local function UpdateFOVVisuals()
+	local percent = math.clamp((FOV - MIN_FOV) / (MAX_FOV - MIN_FOV), 0, 1)
+	Fill.Size = UDim2.new(percent, 0, 1, 0)
+	Knob.Position = UDim2.new(percent, 0, 0.5, 0)
+	FOVLabel.Text = "FOV : " .. FOV
+	FOVCircle.Size = UDim2.fromOffset(FOV * 2, FOV * 2)
+end
+
+local function SetFOVFromX(x)
+	local percent = math.clamp(
+		(x - Slider.AbsolutePosition.X) / Slider.AbsoluteSize.X,
+		0,
+		1
+	)
+
+	FOV = math.floor(MIN_FOV + percent * (MAX_FOV - MIN_FOV) + 0.5)
+	UpdateFOVVisuals()
+end
+
+local function BeginSliderDrag(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		sliderDragging = true
+		SetFOVFromX(input.Position.X)
+	end
+end
+
+Slider.InputBegan:Connect(BeginSliderDrag)
+Knob.InputBegan:Connect(BeginSliderDrag)
+
+UserInputService.InputChanged:Connect(function(input)
+	if sliderDragging and
+		(input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch) then
+		SetFOVFromX(input.Position.X)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		sliderDragging = false
+	end
+end)
+
+UpdateFOVVisuals()
+
+--------------------------------------------------
+-- CAMERA FOV SLIDER
+--------------------------------------------------
+
+local CameraFOVLabel = Instance.new("TextLabel")
+CameraFOVLabel.Size = UDim2.new(1, -24, 0, 20)
+CameraFOVLabel.Position = UDim2.fromOffset(12, 432)
+CameraFOVLabel.BackgroundTransparency = 1
+CameraFOVLabel.Text = "FIELD OF VIEW : " .. CameraFOV
+CameraFOVLabel.TextColor3 = Color3.fromRGB(0, 190, 255)
+CameraFOVLabel.Font = Enum.Font.Code
+CameraFOVLabel.TextSize = 15
+CameraFOVLabel.TextXAlignment = Enum.TextXAlignment.Left
+CameraFOVLabel.Parent = Main
+
+local CameraSlider = Instance.new("TextButton")
+CameraSlider.Name = "CameraFOVSlider"
+CameraSlider.Size = UDim2.new(1, -40, 0, 10)
+CameraSlider.Position = UDim2.fromOffset(20, 462)
+CameraSlider.BackgroundColor3 = Color3.fromRGB(20, 30, 32)
+CameraSlider.BorderSizePixel = 0
+CameraSlider.Text = ""
+CameraSlider.AutoButtonColor = false
+CameraSlider.Parent = Main
+
+local CameraSliderCorner = Instance.new("UICorner")
+CameraSliderCorner.CornerRadius = UDim.new(1, 0)
+CameraSliderCorner.Parent = CameraSlider
+
+local CameraFill = Instance.new("Frame")
+CameraFill.Size = UDim2.new((CameraFOV - 40) / 80, 0, 1, 0)
+CameraFill.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
+CameraFill.BorderSizePixel = 0
+CameraFill.Parent = CameraSlider
+
+local CameraFillCorner = Instance.new("UICorner")
+CameraFillCorner.CornerRadius = UDim.new(1, 0)
+CameraFillCorner.Parent = CameraFill
+
+local CameraKnob = Instance.new("Frame")
+CameraKnob.AnchorPoint = Vector2.new(0.5, 0.5)
+CameraKnob.Position = UDim2.new((CameraFOV - 40) / 80, 0, 0.5, 0)
+CameraKnob.Size = UDim2.fromOffset(20, 20)
+CameraKnob.BackgroundColor3 = Color3.fromRGB(0, 200, 255)
+CameraKnob.BorderSizePixel = 0
+CameraKnob.ZIndex = 3
+CameraKnob.Parent = CameraSlider
+
+local CameraKnobCorner = Instance.new("UICorner")
+CameraKnobCorner.CornerRadius = UDim.new(1, 0)
+CameraKnobCorner.Parent = CameraKnob
+
+local CameraKnobStroke = Instance.new("UIStroke")
+CameraKnobStroke.Color = Color3.fromRGB(180, 245, 255)
+CameraKnobStroke.Thickness = 2
+CameraKnobStroke.Parent = CameraKnob
+
+local CameraMinLabel = Instance.new("TextLabel")
+CameraMinLabel.Size = UDim2.fromOffset(40, 18)
+CameraMinLabel.Position = UDim2.fromOffset(20, 480)
+CameraMinLabel.BackgroundTransparency = 1
+CameraMinLabel.Text = "40"
+CameraMinLabel.TextColor3 = Color3.fromRGB(90, 130, 140)
+CameraMinLabel.Font = Enum.Font.Code
+CameraMinLabel.TextSize = 12
+CameraMinLabel.Parent = Main
+
+local CameraMaxLabel = Instance.new("TextLabel")
+CameraMaxLabel.Size = UDim2.fromOffset(40, 18)
+CameraMaxLabel.Position = UDim2.new(1, -60, 0, 480)
+CameraMaxLabel.BackgroundTransparency = 1
+CameraMaxLabel.Text = "120"
+CameraMaxLabel.TextColor3 = Color3.fromRGB(90, 130, 140)
+CameraMaxLabel.Font = Enum.Font.Code
+CameraMaxLabel.TextSize = 12
+CameraMaxLabel.TextXAlignment = Enum.TextXAlignment.Right
+CameraMaxLabel.Parent = Main
+
+local cameraSliderDragging = false
+local MIN_CAMERA_FOV = 40
+local MAX_CAMERA_FOV = 120
+
+local function UpdateCameraFOVVisuals()
+    local percent = math.clamp((CameraFOV - MIN_CAMERA_FOV) / (MAX_CAMERA_FOV - MIN_CAMERA_FOV), 0, 1)
+    CameraFill.Size = UDim2.new(percent, 0, 1, 0)
+    CameraKnob.Position = UDim2.new(percent, 0, 0.5, 0)
+    CameraFOVLabel.Text = "FIELD OF VIEW : " .. CameraFOV
+end
+
+local function SetCameraFOVFromX(x)
+    local percent = math.clamp(
+        (x - CameraSlider.AbsolutePosition.X) / CameraSlider.AbsoluteSize.X,
+        0,
+        1
+    )
+    CameraFOV = math.floor(MIN_CAMERA_FOV + percent * (MAX_CAMERA_FOV - MIN_CAMERA_FOV) + 0.5)
+    UpdateCameraFOVVisuals()
+end
+
+local function BeginCameraSliderDrag(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        cameraSliderDragging = true
+        SetCameraFOVFromX(input.Position.X)
+    end
+end
+
+CameraSlider.InputBegan:Connect(BeginCameraSliderDrag)
+CameraKnob.InputBegan:Connect(BeginCameraSliderDrag)
+
+UserInputService.InputChanged:Connect(function(input)
+    if cameraSliderDragging and
+        (input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch) then
+        SetCameraFOVFromX(input.Position.X)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        cameraSliderDragging = false
+    end
+end)
+
+UpdateCameraFOVVisuals()
+
+
+local function HasLineOfSight(targetRoot)
+ local params=RaycastParams.new()
+ params.FilterType=Enum.RaycastFilterType.Blacklist
+ params.FilterDescendantsInstances={LocalPlayer.Character,targetRoot.Parent}
+ local origin=Camera.CFrame.Position
+ local result=workspace:Raycast(origin,targetRoot.Position-origin,params)
+ return result==nil
+end
+
+--------------------------------------------------
+-- AIMLOCK TOGGLE
+--------------------------------------------------
+
+AimButton.MouseButton1Click:Connect(function()
+	AimlockEnabled = not AimlockEnabled
+
+	if AimlockEnabled then
+		AimButton.Text = "AIMLOCK : ON"
+		AimButton.BackgroundColor3 = Color3.fromRGB(0, 60, 40)
+		Status.Text = "[AIM] LOCK SYSTEM ACTIVE"
+	else
+		AimButton.Text = "AIMLOCK : OFF"
+		AimButton.BackgroundColor3 = Color3.fromRGB(10, 18, 18)
+		Status.Text = "[SYSTEM] READY // LOCAL DEV MODE"
+	end
+end)
+
+--------------------------------------------------
+-- ESP TOGGLE
+--------------------------------------------------
+
+WallButton.MouseButton1Click:Connect(function()
+ WallCheckEnabled=not WallCheckEnabled
+ WallButton.Text="WALL CHECK : "..(WallCheckEnabled and "ON" or "OFF")
+ WallButton.BackgroundColor3=WallCheckEnabled and Color3.fromRGB(0,60,40) or Color3.fromRGB(10,18,18)
+end)
+
+ESPButton.MouseButton1Click:Connect(function()
+	ESPEnabled = not ESPEnabled
+
+	if ESPEnabled then
+		ESPButton.Text = "BLUE BOX ESP : ON"
+		ESPButton.BackgroundColor3 = Color3.fromRGB(0, 45, 80)
+		Status.Text = "[ESP] BLUE BOX DEBUG MODE ACTIVE"
+	else
+		ESPButton.Text = "BLUE BOX ESP : OFF"
+		ESPButton.BackgroundColor3 = Color3.fromRGB(10, 18, 18)
+		Status.Text = "[SYSTEM] READY // LOCAL DEV MODE"
+	end
+
+	RefreshESP()
+end)
+
+--------------------------------------------------
+-- MINIMIZED ICON
+--------------------------------------------------
+
+local Icon = Instance.new("TextButton")
+Icon.Name = "MinimizedIcon"
+Icon.Size = UDim2.fromOffset(48, 48)
+Icon.Position = UDim2.new(0.05, 0, 0.5, 0)
+Icon.BackgroundColor3 = Color3.fromRGB(5, 12, 10)
+Icon.BorderSizePixel = 0
+Icon.Text = ">_"
+Icon.TextColor3 = Color3.fromRGB(0, 255, 120)
+Icon.Font = Enum.Font.Code
+Icon.TextSize = 22
+Icon.Visible = false
+Icon.Active = true
+Icon.Parent = Gui
+
+local IconCorner = Instance.new("UICorner")
+IconCorner.CornerRadius = UDim.new(1, 0)
+IconCorner.Parent = Icon
+
+local IconStroke = Instance.new("UIStroke")
+IconStroke.Color = Color3.fromRGB(0, 255, 120)
+IconStroke.Thickness = 2
+IconStroke.Parent = Icon
+
+--------------------------------------------------
+-- ICON DRAGGING
+--------------------------------------------------
+
+local iconDragging = false
+local iconDragStart
+local iconStartPosition
+
+Icon.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+
+		iconDragging = true
+		iconDragStart = input.Position
+		iconStartPosition = Icon.Position
+
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				iconDragging = false
+			end
+		end)
+	end
+end)
+
+Icon.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch then
+
+		if iconDragging then
+			local delta = input.Position - iconDragStart
+
+			Icon.Position = UDim2.new(
+				iconStartPosition.X.Scale,
+				iconStartPosition.X.Offset + delta.X,
+				iconStartPosition.Y.Scale,
+				iconStartPosition.Y.Offset + delta.Y
+			)
+		end
+	end
+end)
+
+--------------------------------------------------
+-- MINIMIZE / RESTORE
+--------------------------------------------------
+
+MinButton.MouseButton1Click:Connect(function()
+	Main.Visible = false
+	Icon.Visible = true
+end)
+
+local iconMoved=false
+Icon.InputChanged:Connect(function(input)
+ if iconDragging then iconMoved=true end
+end)
+Icon.MouseButton1Click:Connect(function()
+ if iconMoved then iconMoved=false return end
+ Icon.Visible=false
+ Main.Visible=true
+end)
+
+--------------------------------------------------
+-- CLOSE / CLEANUP
+--------------------------------------------------
+
+local function Cleanup()
+	if Closed then
+		return
+	end
+
+	Closed = true
+	AimlockEnabled = false
+	ESPEnabled = false
+	CameraFOVEnabled = false
+	if workspace.CurrentCamera then
+		workspace.CurrentCamera.FieldOfView = 70
+	end
+
+	if AimConnection then
+		AimConnection:Disconnect()
+	end
+
+	for player in pairs(ESPObjects) do
+		RemoveESP(player)
+	end
+
+	Overlay:Destroy()
+	Gui:Destroy()
+end
+
+CloseButton.MouseButton1Click:Connect(Cleanup)
+
+--------------------------------------------------
+-- KEEP FOV CIRCLE CENTRED
+--------------------------------------------------
+
+RunService.RenderStepped:Connect(function()
+	if Closed then
+		return
+	end
+
+	FOVCircle.Position = UDim2.fromScale(0.5, 0.5)
+	FOVCircle.Visible = FOVCircleEnabled
+	FOVCircle.Size = UDim2.fromOffset(FOV * 2, FOV * 2)
+
+	Camera = workspace.CurrentCamera
+	if Camera then
+		if CameraFOVEnabled then
+			Camera.FieldOfView = CameraFOV
+		else
+			Camera.FieldOfView = 70
+		end
+	end
+end)
